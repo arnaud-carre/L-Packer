@@ -170,6 +170,31 @@ bool lpackElf::insertReloc()
 	return true;
 }
 
+// Version scans the file without depacking it. A literal $VER: in
+// compressed data may otherwise expose a corrupted string, so keep the
+// first terminated input tag readable in the bootstrap hunk.
+void lpackElf::findVersionTag(const AmigaExePack& elf)
+{
+	for (uint32_t h = 0; h < elf.GetHunkCount(); h++)
+	{
+		const Hunk& hunk = elf.GetHunk(h);
+		for (uint32_t p = 0; p + 5 < hunk.m_dataSize; p++)
+		{
+			const uint8_t* start = hunk.m_data + p;
+			if (memcmp(start, "$VER:", 5) != 0)
+				continue;
+			const uint8_t* end = static_cast<const uint8_t*>(
+				memchr(start, 0, hunk.m_dataSize - p));
+			if (end && end > start + 5)
+			{
+				m_versionTag.AddByte(0);
+				m_versionTag.AddData(start, uint32_t(end - start + 1));
+				return;
+			}
+		}
+	}
+}
+
 bool lpackElf::Build(const AmigaExePack& elf, const Parameters& params)
 {
 	int hunkCount = elf.GetHunkCount();
@@ -196,6 +221,7 @@ bool lpackElf::Build(const AmigaExePack& elf, const Parameters& params)
 
 	if (!buildMergeOffset(elf))
 		return false;
+	findVersionTag(elf);
 
 	uint32_t dataSize[2] = {};
 	uint32_t allocSize[2] = {};
@@ -287,7 +313,7 @@ bool lpackElf::Save(const char* fname, const Parameters& params)
 
 	OutputBlob outBlobs[2];
 
-	int bestSize = multiPackAndKeepBest(eAmiga, blobs, 2, outBlobs, params);
+	int bestSize = multiPackAndKeepBest(eAmiga, blobs, 2, outBlobs, params, m_versionTag.GetSize());
 	if (bestSize < 0)
 		return false;
 
@@ -306,7 +332,7 @@ bool lpackElf::Save(const char* fname, const Parameters& params)
 		roundedHunkSize += 2*4;	// 2 LONG before packed data
 		expectedFileSize += roundedHunkSize;
 	}
-	const uint32_t bootAndTextSize = bootstrap->size + params.text.GetSize();
+	const uint32_t bootAndTextSize = bootstrap->size + params.text.GetSize() + m_versionTag.GetSize();
 	expectedFileSize += (bootAndTextSize + 3)&(-4);
 
 	// extend a bit allocated size if needed (for depack in place)
@@ -391,6 +417,8 @@ bool lpackElf::Save(const char* fname, const Parameters& params)
 		}
 	}
 
+	// Keep the readable tag ahead of any accidental markers in packed data.
+	out.AddData(m_versionTag.GetRawArray(), m_versionTag.GetSize());
 	out.Complete(bootAndTextSize, 4);
 
 	const int addedPad = RoundTo(padLen, 4);
@@ -437,7 +465,7 @@ bool lpackElf::Save(const char* fname, const Parameters& params)
 
 	bool ret = false;
 	int realSize = out.GetSize();
-	int expectedSize = ComputeFinalExeSize(eAmiga, bootstrap, outBlobs, 2, params) + addedPad;
+	int expectedSize = ComputeFinalExeSize(eAmiga, bootstrap, outBlobs, 2, params, m_versionTag.GetSize()) + addedPad;
 	if (realSize == expectedSize)
 	{
 		printf("Writing \"%s\"\n", fname);
