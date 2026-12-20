@@ -1,0 +1,26 @@
+name: Windows compilation test
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows ${{ matrix.arch }} (${{ matrix.build_type }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+        build_type: [Debug, Release]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -A ${{ matrix.arch }}
+
+      - name: Build L-Packer
+        run: cmake --build build --config ${{ matrix.build_type }} --target L-Packer --parallel 2

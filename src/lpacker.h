@@ -7,7 +7,7 @@
 
 #pragma once
 
-#define	D_LPACKER_VERSION		"1.00"
+#define	D_LPACKER_VERSION		"1.01"
 
 #include "byteStream.h"
 

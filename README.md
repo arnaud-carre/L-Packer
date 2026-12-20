@@ -2,9 +2,9 @@
   <img src="pics/lpacker_logo.jpg" alt="L-Packer" width="300">
 </p>
 
-# L-Packer 1.00
+# L-Packer 1.01
 
-L-Packer is an executable compressor designed for 64K-style demos. Since I couldn’t choose between my two favorite platforms, L-Packer works on both Atari and Amiga systems!
+L-Packer is an executable compressor designed for 64K-style demos. Since I couldn’t choose between my two favorite platforms, L-Packer can pack both Atari and Amiga executables! Windows, MacOS and Ubuntu executable provided here in the github release section
 
 ## The Idea
 
@@ -34,7 +34,7 @@ It consistently beats UPX and Cranker in compression ratio, and can decompress a
 ## Usage
 
 ````
-L-Packer 1.00 - Atari & Amiga executable cruncher
+L-Packer 1.01 - Atari & Amiga executable cruncher
 Written by Arnaud Carré aka Leonard/Oxygene
 
 Usage:
@@ -68,6 +68,7 @@ Pack `Colombia.exe` for the 64 KiB demo category and pad the output to 64 KiB wi
 
 Version | Changes |
 | :---- | :----
+| 1.01 | Amiga command line args supported (thanks Stefan Reinauer)<br>Windows ARM executable added |
 | 1.00 | Released the source code with Windows, macOS, and Linux support.<br>Added `-text <txt filename>` to display text during depacking on Amiga and Atari.<br>Added `-hwreg` to customize `-flash`. |
 | 0.99 | Added support for selecting multiple packing algorithms. |
 | 0.98 | Added `-data` mode. |

@@ -21,10 +21,15 @@ jobs:
       matrix:
         include:
           - os: windows-2022
-            platform: win
+            platform: win-x64
             binary_dir: build/Release
             binary: L-Packer.exe
             cmake_args: -A x64
+          - os: windows-2022
+            platform: win-arm64
+            binary_dir: build/Release
+            binary: L-Packer.exe
+            cmake_args: -A ARM64
           - os: ubuntu-24.04
             platform: ubuntu
             binary_dir: build

@@ -39,25 +39,23 @@ const Bootstrap* GetRightBootstrap(Platform_e platform, ePackingAlgorithm_t algo
 
 bool IsLPackerExecutable(const uint8_t* data, int size, Platform_e platform)
 {
-	struct HeaderCheck
-	{
-		int offset;
-		int size;
-	};
 
-	static const HeaderCheck hc[eMaxPlatform] =
-	{
-		{ 8, 6 * 2 },
-		{ 0, 14 * 2 },
-		{0,0},
-	};
+	static const int kSignatureSize = 12;
 
-	const HeaderCheck& h = hc[platform];
-	if (size > h.offset + h.size)
+	static const uint8_t sAtariSignature[kSignatureSize] = { 0x3F, 0x20, 0x51, 0xC8, 0xFF, 0xFC, 0x4E, 0xD7, 0x4C, 0x50, 0x4B, 0x21 };
+	static const uint8_t sAmigaSignature[kSignatureSize] = { 0x03, 0x00, 0x4C, 0xDF, 0x01, 0x01, 0x4E, 0xD1, 0x4C, 0x50, 0x4B, 0x21 };
+	static_assert(sizeof(sAtariSignature) == kSignatureSize);
+	static_assert(sizeof(sAmigaSignature) == kSignatureSize);
+
+	if ((eAtari == platform) || (eAmiga == platform))
 	{
-		const Bootstrap* bs = GetRightBootstrap(platform, kZx0, false, false);
-		if (0 == memcmp(bs->data+h.offset, data+h.offset, h.size))
-			return true;
+		const uint8_t* sign = (eAtari == platform) ? sAtariSignature : sAmigaSignature;
+
+		for (int i = 0; i < size - 12; i+=2)
+		{
+			if (0 == memcmp(data + i, sign, kSignatureSize))
+				return true;
+		}
 	}
 	return false;
 }
