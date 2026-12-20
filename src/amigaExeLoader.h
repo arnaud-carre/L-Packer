@@ -59,6 +59,8 @@ private:
 	bool hunkMerge(const AmigaExePack& elf, const Hunk& hunk);
 	bool insertReloc();
 	void findVersionTag(const AmigaExePack& elf);
+	bool findLibraryResident(const AmigaExePack& elf);
+	void warnIfLibrary(const AmigaExePack& elf);
 	int memToSlot(eMemoryType m) const { return (m == m_codeMemType) ? 0 : 1; }
 	bool slotIsChip(int slot) const { return m_slotIsChip[slot]; }
 	eMemoryType slotToMem(int slot) const { return slotIsChip(slot)?eChipMemory:eAnyMemory; };
@@ -68,4 +70,6 @@ private:
 	eMemoryType m_codeMemType;
 	bool m_slotIsChip[2];
 	ByteStream m_versionTag;
+	int m_residentSlot = 0;
+	uint32_t m_residentOffset = 0;
 };

@@ -11,6 +11,7 @@
 #include <assert.h>
 #include <string.h>
 #include <time.h>
+#include <vector>
 #include "lpacker.h"
 #include "byteStream.h"
 #include "amigaExeLoader.h"
@@ -170,6 +171,38 @@ bool lpackElf::insertReloc()
 	return true;
 }
 
+static uint32_t ReadLongBE(const uint8_t* p)
+{
+	return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) |
+		(uint32_t(p[2]) << 8) | p[3];
+}
+
+// Resolve a pointer using the input's relocation records, before hunk merging.
+// A byte pattern alone is insufficient to identify a Resident's self pointer.
+static bool ResolvePointer(const AmigaExePack& elf, const Hunk& hunk,
+	uint32_t field, uint32_t& targetHunk, uint32_t& targetOffset)
+{
+	if (hunk.m_dataSize < 4 || field > hunk.m_dataSize - 4)
+		return false;
+	int matches = 0;
+	for (int r = 0; r < hunk.m_relocListCount; r++)
+	{
+		const RelocList& reloc = hunk.m_relocLists[r];
+		for (int i = 0; i < reloc.relocCount; i++)
+		{
+			if (reloc.offsets[i] == field)
+			{
+				targetHunk = reloc.referToHunkId;
+				matches++;
+			}
+		}
+	}
+	if (matches != 1 || targetHunk >= elf.GetHunkCount())
+		return false;
+	targetOffset = ReadLongBE(hunk.m_data + field);
+	return targetOffset < elf.GetHunk(targetHunk).m_dataSize;
+}
+
 // Version scans the file without depacking it. A literal $VER: in
 // compressed data may otherwise expose a corrupted string, so keep the
 // first terminated input tag readable in the bootstrap hunk.
@@ -193,6 +226,97 @@ void lpackElf::findVersionTag(const AmigaExePack& elf)
 			}
 		}
 	}
+}
+
+// Find the first Resident in segment order, as RAMLIB does: RTC_MATCHWORD
+// followed by a relocated pointer to itself.
+static bool FindFirstResident(const AmigaExePack& elf, uint32_t& residentHunk, uint32_t& residentOffset)
+{
+	for (uint32_t h = 0; h < elf.GetHunkCount(); h++)
+	{
+		const Hunk& hunk = elf.GetHunk(h);
+		for (uint32_t offset = 0; offset + 26 <= hunk.m_dataSize; offset += 2)
+		{
+			const uint8_t* tag = hunk.m_data + offset;
+			uint32_t target = 0, address = 0;
+			if (tag[0] == 0x4a && tag[1] == 0xfc &&
+				ResolvePointer(elf, hunk, offset + 2, target, address) &&
+				target == h && address == offset)
+			{
+				residentHunk = h;
+				residentOffset = offset;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// A packed library hides its Resident, so RAMLIB would run the normal
+// depacker entry and the library would fail to open. Only warn: a program
+// can carry a library Resident too, and -library makes it refuse to run.
+void lpackElf::warnIfLibrary(const AmigaExePack& elf)
+{
+	uint32_t h = 0, offset = 0;
+	if (FindFirstResident(elf, h, offset) && elf.GetHunk(h).m_data[offset + 12] == 9)
+		printf("WARNING: Input contains an NT_LIBRARY Resident. Use -library to pack a library for OpenLibrary().\n");
+}
+
+bool lpackElf::findLibraryResident(const AmigaExePack& elf)
+{
+	uint32_t h = 0, offset = 0;
+	if (!FindFirstResident(elf, h, offset))
+	{
+		printf("ERROR: -library requires a relocatable Resident tag\n");
+		return false;
+	}
+	const Hunk& hunk = elf.GetHunk(h);
+	const uint8_t* tag = hunk.m_data + offset;
+	uint32_t target = 0, address = 0;
+	if (tag[12] != 9) // NT_LIBRARY
+	{
+		printf("ERROR: -library requires the first Resident to be NT_LIBRARY\n");
+		return false;
+	}
+	if (!ResolvePointer(elf, hunk, offset + 14, target, address))
+	{
+		printf("ERROR: Library Resident has no relocatable name\n");
+		return false;
+	}
+	const Hunk& names = elf.GetHunk(target);
+	if (!names.m_data[address] || !memchr(names.m_data + address, 0,
+		names.m_dataSize - address))
+	{
+		printf("ERROR: Library Resident name is empty or unterminated\n");
+		return false;
+	}
+	const uint32_t initSize = (tag[10] & 0x80) ? 16 : 2;
+	if (!ResolvePointer(elf, hunk, offset + 22, target, address) ||
+		(address & 1) || elf.GetHunk(target).m_dataSize - address < initSize)
+	{
+		printf("ERROR: Library Resident has an invalid initialization pointer\n");
+		return false;
+	}
+	// Older libraries can have only a Resident ID string.
+	if (!m_versionTag.GetSize() &&
+		ResolvePointer(elf, hunk, offset + 18, target, address))
+	{
+		const Hunk& strings = elf.GetHunk(target);
+		const uint8_t* start = strings.m_data + address;
+		const uint8_t* end = static_cast<const uint8_t*>(
+			memchr(start, 0, strings.m_dataSize - address));
+		if (end && end > start)
+		{
+			m_versionTag.AddByte(0);
+			m_versionTag.AddData("$VER: ", 6);
+			m_versionTag.AddData(start, uint32_t(end - start + 1));
+		}
+	}
+	m_residentSlot = memToSlot(hunk.m_memType);
+	m_residentOffset = m_mergeOffsets[h] + offset;
+	// RAMLIB initializes the first tag in segment order. Libraries can
+	// contain additional Residents that their own initializer handles.
+	return true;
 }
 
 bool lpackElf::Build(const AmigaExePack& elf, const Parameters& params)
@@ -222,6 +346,10 @@ bool lpackElf::Build(const AmigaExePack& elf, const Parameters& params)
 	if (!buildMergeOffset(elf))
 		return false;
 	findVersionTag(elf);
+	if (params.libraryMode && !findLibraryResident(elf))
+		return false;
+	if (!params.libraryMode)
+		warnIfLibrary(elf);
 
 	uint32_t dataSize[2] = {};
 	uint32_t allocSize[2] = {};
@@ -318,7 +446,8 @@ bool lpackElf::Save(const char* fname, const Parameters& params)
 		return false;
 
 	assert(outBlobs[0].algo == outBlobs[1].algo);
-	const Bootstrap* bootstrap = GetRightBootstrap(eAmiga, outBlobs[0].algo, params.flash, params.IsText());
+	const Bootstrap* bootstrap = GetRightBootstrap(eAmiga, outBlobs[0].algo,
+		params.flash, params.IsText(), params.libraryMode);
 	if (nullptr == bootstrap)
 		return false;
 
@@ -392,7 +521,14 @@ bool lpackElf::Save(const char* fname, const Parameters& params)
 	out.AddLong(bootSize>>2);
 
 	const uint32_t bootCodeOffset = out.GetPos();
-	out.AddData(bootstrap->data, bootstrap->size);
+	if (params.libraryMode)
+	{
+		std::vector<uint8_t> code(bootstrap->data, bootstrap->data + bootstrap->size);
+		PatchAmigaLibraryBootstrap(code.data(), m_residentSlot, m_residentOffset);
+		out.AddData(code.data(), uint32_t(code.size()));
+	}
+	else
+		out.AddData(bootstrap->data, bootstrap->size);
 
 	// patch flash hx reg if needed
 	if ((params.flash) && (params.hwReg > 0))
