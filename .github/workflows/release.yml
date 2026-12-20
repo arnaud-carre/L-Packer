@@ -1,6 +1,12 @@
 name: Release binaries
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to rebuild and publish
+        required: true
+        type: string
   push:
     tags:
       - '**'
@@ -9,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-refs/tags/${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -35,7 +41,7 @@ jobs:
             binary_dir: build
             binary: L-Packer
             cmake_args: ''
-          - os: macos-14
+          - os: macos-latest
             platform: macos
             binary_dir: build
             binary: L-Packer
@@ -44,6 +50,8 @@ jobs:
     steps:
       - name: Check out tagged source
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
       - name: Configure Release build
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
@@ -83,7 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/*.zip --clobber
