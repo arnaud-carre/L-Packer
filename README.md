@@ -64,6 +64,31 @@ Pack `Colombia.exe` for the 64 KiB demo category and pad the output to 64 KiB wi
   L-Packer Colombia.exe Colombia_packed.exe -target 64 -pad
 ````
 
+## Amiga version tags
+
+`Version` reads the first `$VER:` marker in a file without loading it, and
+compressed data can contain a literal marker followed by compressed bytes.
+L-Packer therefore copies the first NUL-terminated `$VER:` tag of an Amiga
+executable into the bootstrap hunk, ahead of the compressed data. The copied
+bytes count toward algorithm selection, target-size limits, and padding.
+
+## Amiga startup regression tests
+
+The Amiga bootstrap preserves the CLI argument length in D0 and argument
+pointer in A0 across decompression, text output, and cache flushing.
+
+Build L-Packer, install the optional Python `machine68k` package, then run:
+
+```sh
+python3 tests/amiga_cli.py build/L-Packer
+```
+
+The test executes all three depackers on an emulated 68000, with and without
+text and flashing. It checks argument registers, entry/return stack, return
+code, relocations, and BSS clearing using stubbed OS calls; no Amiga ROM is
+required. It also checks that the readable version tag comes first and
+counts toward target-size padding.
+
 ## Versions
 
 Version | Changes |
